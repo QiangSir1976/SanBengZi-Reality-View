@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SanBengZi 模型评估</title>
+  <style>
+    :root {
+      --bg: #000;
+      --panel: #141414;
+      --raised: #1c1c1e;
+      --pick: #3a3a3c;
+      --line: rgba(255, 255, 255, 0.08);
+      --text: #fff;
+      --dim: #8e8e93;
+      --blue: #3e6ae1;
+      --blue-soft: #7eb6ff;
+      --danger: #ff453a;
+      --sans: "Segoe UI", "Helvetica Neue", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    button:disabled { opacity: 0.35; cursor: default; }
+    .screen { height: 100%; display: flex; flex-direction: column; }
+    header {
+      display: grid; grid-template-columns: 180px 1fr auto; align-items: center;
+      gap: 16px; padding: 14px 22px 8px;
+    }
+    .brand { font-size: 20px; font-weight: 600; letter-spacing: 0.01em; }
+    .modes { display: flex; justify-content: center; }
+    .modes-inner { display: flex; background: var(--raised); border-radius: 12px; padding: 4px; }
+    .modes button, .chip {
+      background: transparent; border: 0; border-radius: 9px; padding: 8px 18px; color: var(--dim);
+    }
+    .modes button.on, .chip.on { background: var(--pick); color: var(--text); }
+    #pill { color: var(--dim); font-size: 15px; min-width: 8em; text-align: right; }
+    #pill.busy { color: var(--blue-soft); }
+    .stage { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 8px; padding: 0 12px 8px 18px; }
+    .viz { min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+    .view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .view[hidden] { display: none !important; }
+    .instruments { display: flex; gap: 28px; padding: 4px 8px 0; }
+    .stat b { display: block; font-size: 28px; font-weight: 500; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+    .stat span { color: var(--dim); font-size: 13px; }
+    .live-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .live-main { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; }
+    aside { min-height: 0; display: flex; flex-direction: column; padding: 8px 8px 8px 0; }
+    aside h2 { margin: 8px 12px; font-size: 18px; font-weight: 600; }
+    #rows { overflow: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 4px; }
+    .row {
+      display: grid; grid-template-columns: 1fr auto; gap: 2px 12px;
+      text-align: left; background: transparent; border: 0; border-radius: 14px; padding: 12px 14px; color: var(--text);
+    }
+    .row.on { background: var(--pick); }
+    .row-log { font-size: 16px; font-variant-numeric: tabular-nums; }
+    .row-ade { font-size: 16px; font-variant-numeric: tabular-nums; }
+    .row-sub { grid-column: 1 / -1; color: var(--dim); font-size: 13px; }
+    #holdout { color: var(--dim); font-size: 13px; line-height: 1.45; margin: 12px; }
+    #player { flex: 1; min-height: 0; width: 100%; background: #000; object-fit: contain; }
+    .live-stage { position: relative; flex: 1; min-height: 420px; background: #000; }
+    #live-view { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+    #live-view:not([src]) { display: none; }
+    #live-note {
+      position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center;
+      padding: 24px; text-align: center; font-size: 22px; color: #fff;
+    }
+    #live-note.hidden { display: none; }
+    .live-stage { cursor: ew-resize; touch-action: none; }
+    .cam-pad { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 0 4px; background: #000; }
+    .puck {
+      position: relative; width: 168px; height: 168px; border-radius: 50%;
+      background: radial-gradient(circle at 50% 38%, #f7f8fa 0%, #d7dbe1 28%, #9aa1aa 62%, #c5cad1 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 -10px 16px rgba(0, 0, 0, 0.22);
+    }
+    .puck::before {
+      content: ""; position: absolute; inset: 22px; border-radius: 50%;
+      background: radial-gradient(circle at 50% 36%, #eceff3, #aeb4bc 68%, #7c838c);
+      box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.75), inset 0 -4px 8px rgba(0, 0, 0, 0.28);
+    }
+    .puck .key, .puck .ok { position: absolute; border: 0; padding: 0; z-index: 1; }
+    .puck .key {
+      background: #2b2d31; color: #e6e7ea;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+    .puck .key:active { background: #45484e; }
+    .puck .key.up, .puck .key.down { width: 76px; height: 30px; left: 46px; border-radius: 15px; }
+    .puck .key.up { top: 14px; }
+    .puck .key.down { bottom: 14px; }
+    .puck .key.left, .puck .key.right { width: 30px; height: 76px; top: 46px; border-radius: 15px; }
+    .puck .key.left { left: 14px; }
+    .puck .key.right { right: 14px; }
+    .puck .key svg { width: 16px; height: 16px; display: block; margin: 0 auto; fill: #e8e9ec; }
+    .puck .ok {
+      width: 58px; height: 58px; left: 55px; top: 55px; border-radius: 50%;
+      background: radial-gradient(circle at 50% 38%, #3c3e42, #101113 72%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 4px rgba(0, 0, 0, 0.45);
+    }
+    .puck .ok svg { width: 18px; height: 18px; display: block; margin: 0 auto; fill: #f3f4f6; }
+    .puck .ok .icon-pause { display: none; }
+    .puck.playing .ok .icon-play { display: none; }
+    .puck.playing .ok .icon-pause { display: block; }
+    .cam-read { display: flex; gap: 16px; color: #e8a84a; font-variant-numeric: tabular-nums; font-size: 15px; }
+    .film { display: flex; gap: 8px; padding: 8px 0; flex-wrap: wrap; }
+    #gallery { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    #still-hero { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #000; }
+    .cap { color: var(--dim); font-size: 13px; margin: 8px 0; }
+    .dock {
+      display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; flex-wrap: wrap;
+    }
+    .dock button {
+      height: 56px; padding: 0 18px; border: 0; border-radius: 12px; background: var(--raised); font-size: 15px;
+    }
+    #eval { background: var(--blue); }
+    #stop:not(:disabled) { color: var(--danger); }
+    #log {
+      display: none; margin: 0 16px 12px; max-height: 120px; overflow: auto;
+      color: var(--dim); font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.4; white-space: pre-wrap;
+    }
+    #log.open { display: block; }
+    #scenes { display: none; }
+    @media (max-width: 980px) {
+      html, body { height: auto; overflow: auto; }
+      .screen { height: auto; min-height: 100%; }
+      header { grid-template-columns: 1fr auto; }
+      .modes { grid-column: 1 / -1; justify-content: flex-start; }
+      .stage { grid-template-columns: 1fr; }
+      .viz { min-height: 68vh; }
+    }
+  </style>
+</head>
+<body>
+  <div class="screen">
+    <header>
+      <div class="brand">SanBengZi</div>
+      <div></div>
+      <div id="pill">空闲</div>
+    </header>
+    <div class="stage">
+      <section class="viz">
+        <div class="instruments" id="stats"></div>
+        <div class="view" data-view="live">
+          <div class="live-body">
+            <div class="live-main">
+              <div class="live-stage">
+                <img id="live-view" alt="七路相机与模型实景">
+                <p id="live-note">正在准备七路画面</p>
+              </div>
+              <div class="cam-pad">
+                <div class="puck" id="cam-pad">
+                  <button class="key up" type="button" data-pitch="1" aria-label="抬头">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7l6 8H6z"/></svg>
+                  </button>
+                  <button class="key left" type="button" data-nudge="1" aria-label="左转">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12l8-6v12z"/></svg>
+                  </button>
+                  <button class="key right" type="button" data-nudge="-1" aria-label="右转">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12l-8 6V6z"/></svg>
+                  </button>
+                  <button class="key down" type="button" data-pitch="-1" aria-label="低头">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17l-6-8h12z"/></svg>
+                  </button>
+                  <button class="ok" id="live-play" type="button" aria-label="播放">
+                    <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l12-7z"/></svg>
+                    <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>
+                  </button>
+                </div>
+                <div class="cam-read">
+                  <b id="yaw-readout">方位 0°</b>
+                  <b id="pitch-readout">俯仰 0°</b>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <aside>
+        <h2>行程</h2>
+        <div id="rows"></div>
+        <p id="holdout"></p>
+      </aside>
+    </div>
+    <div id="scenes"></div>
+    <footer>
+      <div class="dock">
+        <button id="eval" type="button">计算路径</button>
+        <button id="run-cockpit" type="button">开始行驶</button>
+        <button id="stop" type="button" disabled>停止</button>
+        <button id="log-toggle" type="button">过程</button>
+      </div>
+      <pre id="log">还没有任务。</pre>
+    </footer>
+  </div>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const gearName = (value) => value === 1 ? "倒车" : "前进";
+    const meters = (value) => value == null ? "—" : Number(value).toFixed(2);
+    let snapshot = null;
+    let selected = 0;
+    let viewKey = "";
+    let evaluating = false;
+
+    function stat(value, label) {
+      return `<div class="stat"><b>${value}</b><span>${label}</span></div>`;
+    }
+
+    function renderStats() {
+      const ckpt = snapshot.checkpoint || {};
+      const evaled = snapshot.eval;
+      const ade = evaled ? evaled.ade : ckpt.fit_ade_m;
+      const fde = evaled ? evaled.fde : ckpt.fit_fde_m;
+      const picture = ckpt.picture_parameters ? (ckpt.picture_parameters / 1e6).toFixed(2) : "—";
+      const drive = ckpt.drive_parameters ? (ckpt.drive_parameters / 1e6).toFixed(2) : "—";
+      $("stats").innerHTML = [
+        stat(picture, "画面 M"),
+        stat(drive, "驾驶 M"),
+        stat(meters(ade), evaled ? "路点 m · 重算" : "路点 m"),
+        stat(meters(fde), "终点 m")
+      ].join("");
+      const hold = ckpt.probe_holdout_ade_m;
+      const trips = snapshot.trips || [];
+      $("holdout").textContent = trips.length
+        ? `这 ${trips.length} 段来自样例库里全程更长的记录，每段大约 16 秒。画面一次前向颜色误差：前进 0.0241，倒车 0.0210。`
+        : (hold == null ? "" :
+          `前 6 段拟合 ${meters(ckpt.probe_train_ade_m)} m。留出 2 段 ${meters(hold)} m，终点 ${meters(ckpt.probe_holdout_fde_m)} m。平均路径留出 ${meters(ckpt.baseline_holdout_ade_m)} m。`);
+    }
+
+    function renderTrips() {
+      const trips = snapshot.trips || [];
+      if (trips.length) {
+        $("rows").innerHTML = trips.map((item, index) => `
+          <button class="row${index === selected ? " on" : ""}" data-scene="${index}" type="button">
+            <span class="row-log">${item.log.slice(0, 8)}</span><span class="row-ade">${Math.round(item.travel_m)} m</span>
+            <span class="row-sub">全程 ${Math.round(item.travel_m)} m · ${Math.round(item.seconds)} 秒</span>
+          </button>`).join("");
+        return;
+      }
+      const scenes = snapshot.eval && snapshot.eval.scenes;
+      if (!scenes) {
+        $("rows").innerHTML = "";
+        return;
+      }
+      $("rows").innerHTML = scenes.map((item) => {
+        const endB = item.pred[item.pred.length - 1];
+        return `<button class="row${item.index === selected ? " on" : ""}" data-scene="${item.index}" type="button">
+          <span class="row-log">${item.log}</span><span class="row-ade">${item.ade.toFixed(2)} m</span>
+          <span class="row-sub">终点 ${endB[0].toFixed(1)} m · ${gearName(item.gear)}</span>
+        </button>`;
+      }).join("");
+    }
+
+    function renderJob() {
+      const job = snapshot.job || {};
+      const pill = $("pill");
+      const busy = !!job.running || evaluating;
+      pill.textContent = evaluating ? "计算路径" : job.running ? job.title : (job.exit === 0 ? "完成" : job.exit ? `退出 ${job.exit}` : "就绪");
+      pill.className = busy ? "busy" : "";
+      $("log").textContent = job.log || "还没有任务。";
+      if (job.running) {
+        $("log").classList.add("open");
+        $("log").scrollTop = $("log").scrollHeight;
+      }
+      $("stop").disabled = !job.running;
+      ["run-cockpit", "eval"].forEach((id) => { $(id).disabled = busy; });
+    }
+
+    function render() {
+      renderStats();
+      const trips = snapshot.trips || [];
+      const key = trips.map((item) => item.log).join(",") + (snapshot.eval ? String(snapshot.eval.ade) : "");
+      if (key !== viewKey) {
+        viewKey = key;
+        renderTrips();
+      }
+      renderJob();
+      renderLive();
+    }
+
+    function renderLive() {
+      const live = (snapshot && snapshot.live) || {};
+      const note = $("live-note");
+      const showing = !!(live.running && live.frame && live.seq);
+      note.classList.toggle("hidden", showing);
+      note.textContent = showing ? "" : (live.phase || "正在准备七路画面");
+    }
+
+    let painting = false;
+    async function paintLive() {
+      if (painting || !snapshot) return;
+      painting = true;
+      try {
+        const response = await fetch("/api/live");
+        if (!response.ok) return;
+        const live = await response.json();
+        snapshot.live = live;
+        renderLive();
+        if (performance.now() - yawTouch > 600) {
+          if (live.yaw != null) showYaw(live.yaw);
+          if (live.pitch != null) showPitch(live.pitch);
+        }
+        $("cam-pad").classList.toggle("playing", !!(live.running && !live.paused));
+        $("live-play").setAttribute("aria-label", live.running && !live.paused ? "暂停" : "播放");
+        if (!(live.running && live.seq)) return;
+        const img = $("live-view");
+        if (img.dataset.seq === String(live.seq)) return;
+        const shot = await fetch("/api/live/frame?s=" + live.seq);
+        if (!shot.ok) return;
+        const blob = await shot.blob();
+        const url = URL.createObjectURL(blob);
+        await new Promise((resolve, reject) => {
+          const probe = new Image();
+          probe.onload = () => resolve();
+          probe.onerror = () => reject(new Error("画面解码失败"));
+          probe.src = url;
+        });
+        const previous = img.dataset.blob || "";
+        img.src = url;
+        img.dataset.seq = String(live.seq);
+        img.dataset.blob = url;
+        if (previous.startsWith("blob:")) URL.revokeObjectURL(previous);
+      } catch (error) {
+        /* 下一轮再取最新一帧，不把半成品换上去 */
+      } finally {
+        painting = false;
+      }
+    }
+
+    async function ensureLive() {
+      if (snapshot && snapshot.live && snapshot.live.running) return;
+      const response = await fetch("/api/live/start", {method: "POST"});
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        $("log").textContent = payload.error || "未能开始";
+        $("log").classList.add("open");
+      }
+      await refresh();
+    }
+
+    async function refresh() {
+      const response = await fetch("/api/state");
+      snapshot = await response.json();
+      render();
+    }
+
+    document.body.addEventListener("click", async (event) => {
+      const scene = event.target.closest("[data-scene]");
+      if (scene) {
+        selected = Number(scene.dataset.scene);
+        renderTrips();
+        const prefix = scene.querySelector(".row-log").textContent;
+        await fetch("/api/live/log", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({log: prefix})
+        });
+        if (!(snapshot.live && snapshot.live.running)) await ensureLive();
+      }
+    });
+
+    $("eval").addEventListener("click", async () => {
+      evaluating = true;
+      renderJob();
+      try {
+        const response = await fetch("/api/eval", {method: "POST"});
+        const payload = await response.json();
+        if (!response.ok) {
+          $("log").textContent = payload.error || "计算失败";
+          $("log").classList.add("open");
+        }
+      } finally {
+        evaluating = false;
+        await refresh();
+      }
+    });
+
+    $("run-cockpit").addEventListener("click", async () => {
+      const row = document.querySelector("#rows .row.on .row-log");
+      if (row) {
+        await fetch("/api/live/log", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({log: row.textContent})
+        });
+      }
+      await ensureLive();
+    });
+    $("stop").addEventListener("click", async () => {
+      await fetch("/api/stop", {method: "POST"});
+      const view = $("live-view");
+      if ((view.dataset.blob || "").startsWith("blob:")) URL.revokeObjectURL(view.dataset.blob);
+      view.removeAttribute("src");
+      view.dataset.seq = "";
+      view.dataset.blob = "";
+      await refresh();
+    });
+    $("log-toggle").addEventListener("click", () => $("log").classList.toggle("open"));
+
+    refresh();
+    let yaw = 0;
+    let pitch = 0;
+    let yawSent = 0;
+    let yawTouch = 0;
+    let yawRepeat = 0;
+    let pitchRepeat = 0;
+    let yawCarry = 0;
+    let pitchCarry = 0;
+    let yawTimer = 0;
+    function showYaw(degrees) {
+      yaw = ((Math.round(Number(degrees)) % 360) + 360) % 360;
+      $("yaw-readout").textContent = "方位 " + yaw + "°";
+    }
+    function showPitch(degrees) {
+      pitch = Math.max(-30, Math.min(30, Math.round(Number(degrees))));
+      $("pitch-readout").textContent = "俯仰 " + pitch + "°";
+    }
+    function postYaw() {
+      yawTouch = performance.now();
+      yawSent = yawTouch;
+      fetch("/api/live/yaw", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({yaw, pitch})
+      });
+    }
+    function queueView() {
+      yawTouch = performance.now();
+      clearTimeout(yawTimer);
+      const wait = 30 - (performance.now() - yawSent);
+      if (wait <= 0) postYaw();
+      else yawTimer = setTimeout(postYaw, wait);
+    }
+    function sendYaw(degrees) {
+      showYaw(degrees);
+      queueView();
+    }
+    function sendPitch(degrees) {
+      showPitch(degrees);
+      queueView();
+    }
+    const stage = document.querySelector(".live-stage");
+    stage.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("button")) return;
+      stage.setPointerCapture(event.pointerId);
+      stage.dataset.drag = String(event.clientX);
+      yawCarry = 0;
+    });
+    stage.addEventListener("pointermove", (event) => {
+      if (!stage.hasPointerCapture(event.pointerId)) return;
+      const previous = Number(stage.dataset.drag || event.clientX);
+      stage.dataset.drag = String(event.clientX);
+      yawCarry += (event.clientX - previous) * 0.35;
+      const steps = Math.trunc(yawCarry);
+      if (!steps) return;
+      yawCarry -= steps;
+      sendYaw(yaw + steps);
+    });
+    stage.addEventListener("pointerup", () => sendYaw(yaw));
+    const turnRate = 30;
+    let turnStamp = 0;
+    function stopNudge() {
+      yawRepeat = 0;
+      pitchRepeat = 0;
+      postYaw();
+    }
+    function turnFrame(now) {
+      if (!turnStamp) turnStamp = now;
+      const dt = Math.min(0.05, (now - turnStamp) / 1000);
+      turnStamp = now;
+      if (yawRepeat) {
+        yawCarry += yawRepeat * turnRate * dt;
+        const steps = Math.trunc(yawCarry);
+        if (steps) {
+          yawCarry -= steps;
+          sendYaw(yaw + steps);
+        }
+      }
+      if (pitchRepeat) {
+        pitchCarry += pitchRepeat * turnRate * dt;
+        const steps = Math.trunc(pitchCarry);
+        if (steps) {
+          pitchCarry -= steps;
+          sendPitch(pitch + steps);
+        }
+      }
+      requestAnimationFrame(turnFrame);
+    }
+    requestAnimationFrame(turnFrame);
+    document.querySelectorAll("[data-nudge], [data-pitch]").forEach((button) => {
+      button.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        if (button.dataset.nudge != null) {
+          yawRepeat = Number(button.dataset.nudge);
+          yawCarry = 0;
+          sendYaw(yaw + yawRepeat);
+        }
+        if (button.dataset.pitch != null) {
+          pitchRepeat = Number(button.dataset.pitch);
+          pitchCarry = 0;
+          sendPitch(pitch + pitchRepeat);
+        }
+      });
+      button.addEventListener("pointerup", stopNudge);
+      button.addEventListener("pointerleave", stopNudge);
+      button.addEventListener("pointercancel", stopNudge);
+    });
+    $("live-play").addEventListener("click", async () => {
+      const live = (snapshot && snapshot.live) || {};
+      if (!live.running) {
+        await ensureLive();
+        return;
+      }
+      await fetch("/api/live/pause", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({paused: !live.paused})
+      });
+      await refresh();
+    });
+    window.addEventListener("keydown", (event) => {
+      if (event.repeat || event.target.closest("button")) return;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        sendYaw(yaw + (event.key === "ArrowLeft" ? 1 : -1));
+      } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        sendPitch(pitch + (event.key === "ArrowUp" ? 1 : -1));
+      } else if (event.key === " ") {
+        event.preventDefault();
+        $("live-play").click();
+      }
+    });
+
+    setInterval(refresh, 1000);
+    setInterval(paintLive, 40);
+  </script>
+</body>
+</html>

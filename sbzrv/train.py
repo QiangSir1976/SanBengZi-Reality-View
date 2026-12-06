@@ -13,7 +13,7 @@ from .autoencoder import FrozenVAE, Refiner, Stride4Codec, _Codec, load_codec, m
 from .config import ROOT, Config
 from .dataset import batch_from, build_cache
 from .meanflow import endpoint_loss, meanflow_loss
-from .model import VideoMeanFlow
+from .model import VideoMeanFlow, load_weights
 from .preview import save_preview, save_scene_check
 from .infer import render_preview, sample
 
@@ -332,7 +332,7 @@ def refine_saved(steps, device):
         latent_channels=cfg.latent_channels, latent_size=cfg.latent_size,
         tubelet=cfg.tubelet, vision_dim=cfg.vision_dim,
     ).to(device).eval()
-    model.load_state_dict(ckpt["model"])
+    load_weights(model, ckpt["model"])
     data = build_cache(cfg, device, rebuild=False)
     mean, std = ckpt["mean"].to(device), ckpt["std"].to(device)
     drive, reverse, switch = _seeded_views(codec, model, data, mean, std, device)

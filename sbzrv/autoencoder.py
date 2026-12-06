@@ -225,7 +225,74 @@ class FrozenVAE(nn.Module):
         return pixels.reshape(b, t, pixels.shape[1], pixels.shape[2], pixels.shape[3])
 
 
+class FrozenWanVAE(nn.Module):
+    """Wan 2.1 causal 3D VAE. SanBengZi.md §2.9 first choice.
+
+    Input video is B,T,3,H,W in [0,1]. Latents are returned as B,T',16,H/8,W/8
+    already normalized by the published per-channel mean and std. The encoder
+    can be dropped for demo; decode keeps tiling on.
+    """
+
+    def __init__(self, path: str | None = None):
+        super().__init__()
+        from pathlib import Path
+
+        from diffusers import AutoencoderKLWan
+
+        from .config import ROOT
+
+        local = Path(path) if path else ROOT / "outputs" / "wan_vae"
+        dtype = torch.float32
+        if local.is_dir() and (local / "config.json").is_file():
+            self.vae = AutoencoderKLWan.from_pretrained(str(local), torch_dtype=dtype)
+        else:
+            self.vae = AutoencoderKLWan.from_pretrained(
+                "Wan-AI/Wan2.1-T2V-1.3B-Diffusers", subfolder="vae", torch_dtype=dtype,
+            )
+        if hasattr(self.vae, "enable_tiling"):
+            self.vae.enable_tiling()
+        mean = torch.tensor(list(self.vae.config.latents_mean), dtype=torch.float32).view(1, -1, 1, 1, 1)
+        std = torch.tensor(list(self.vae.config.latents_std), dtype=torch.float32).view(1, -1, 1, 1, 1)
+        self.register_buffer("latents_mean", mean, persistent=False)
+        self.register_buffer("latents_std", std, persistent=False)
+        self.z_dim = int(getattr(self.vae.config, "z_dim", 16))
+        self.spatial = int(getattr(self.vae.config, "scale_factor_spatial", 8) or 8)
+        self.temporal = int(getattr(self.vae.config, "scale_factor_temporal", 4) or 4)
+        self.eval()
+        for param in self.parameters():
+            param.requires_grad_(False)
+
+    def _normalize(self, latent: torch.Tensor) -> torch.Tensor:
+        # latent B,C,T,H,W
+        mean = self.latents_mean.to(device=latent.device, dtype=latent.dtype)
+        std = self.latents_std.to(device=latent.device, dtype=latent.dtype)
+        return (latent - mean) / std.clamp_min(1e-6)
+
+    def _denormalize(self, latent: torch.Tensor) -> torch.Tensor:
+        mean = self.latents_mean.to(device=latent.device, dtype=latent.dtype)
+        std = self.latents_std.to(device=latent.device, dtype=latent.dtype)
+        return latent * std + mean
+
+    def encode(self, video: torch.Tensor) -> torch.Tensor:
+        b, t, c, h, w = video.shape
+        pixels = video.permute(0, 2, 1, 3, 4).contiguous() * 2.0 - 1.0
+        with torch.no_grad():
+            latent = self.vae.encode(pixels).latent_dist.mode()
+        latent = self._normalize(latent)
+        return latent.permute(0, 2, 1, 3, 4).contiguous()
+
+    def decode(self, latent: torch.Tensor) -> torch.Tensor:
+        # VAE weights stay frozen; grads must still reach the MeanFlow latent so
+        # pixel / cover losses can train the DiT (SanBengZi laptop path).
+        packed = self._denormalize(latent.permute(0, 2, 1, 3, 4).contiguous())
+        pixels = self.vae.decode(packed, return_dict=False)[0]
+        pixels = (pixels.clamp(-1.0, 1.0) + 1.0) * 0.5
+        return pixels.permute(0, 2, 1, 3, 4).contiguous()
+
+
 def make_codec(kind: str, arch: str, latent_channels: int, latent_size: int = 64) -> nn.Module:
+    if kind == "wan":
+        return FrozenWanVAE()
     if kind == "vae":
         return FrozenVAE()
     if kind == "stride4" and arch == "up":
@@ -242,7 +309,7 @@ def load_codec(ckpt, cfg, device):
     channels = config.get("latent_channels", cfg.latent_channels)
     latent_size = config.get("latent_size", cfg.latent_size)
     codec = make_codec(kind, arch, channels, latent_size).to(device)
-    if kind != "vae":
+    if kind not in ("vae", "wan"):
         codec.load_state_dict(ckpt["codec"])
     codec.eval()
     return codec

@@ -14,7 +14,7 @@ from .autoencoder import Refiner, load_codec
 from .config import ROOT, Config
 from .dataset import build_cache
 from .infer import sample
-from .model import VideoMeanFlow
+from .model import VideoMeanFlow, load_weights
 from .preview import _font, camera_names
 
 
@@ -41,7 +41,7 @@ def _load(ckpt_path, device):
         tubelet=cfg.tubelet,
         vision_dim=cfg.vision_dim,
     ).to(device).eval()
-    model.load_state_dict(ckpt["model"])
+    load_weights(model, ckpt["model"])
     refiner = None
     if ckpt.get("refiner"):
         refiner = Refiner().eval()

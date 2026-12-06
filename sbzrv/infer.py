@@ -1,4 +1,8 @@
-"""One-function-evaluation sampling for the two camera rigs."""
+"""One-function-evaluation sampling for the two camera rigs.
+
+Cruise and switch noise levels are this prototype's design values for a short
+interval that starts from the previous latent. They are not a Tesla config.
+"""
 
 from __future__ import annotations
 
@@ -9,12 +13,15 @@ import torch
 from .autoencoder import Refiner, load_codec
 from .config import ROOT, Config
 from .dataset import build_cache
-from .model import VideoMeanFlow
+from .model import VideoMeanFlow, load_weights
 from .preview import save_preview
+
+CRUISE_NOISE = 0.2
+SWITCH_NOISE = 0.8
 
 
 @torch.no_grad()
-def sample(model, shape, vision, view_id, z_prev=None, noise_level: float = 1.0, noise=None):
+def sample(model, shape, vision, view_id, z_prev=None, noise_level: float = 1.0, noise=None, yaw=None, pixels=None, detail=None, query_rays=None, key_rays=None, photos=None, view_proj=None, face_grid=None, face_weight=None, face_vision=None, edges=None, edges_fine=None):
     batch = vision.shape[0]
     device = vision.device
     if z_prev is None:
@@ -26,7 +33,7 @@ def sample(model, shape, vision, view_id, z_prev=None, noise_level: float = 1.0,
         z = (1.0 - level) * z_prev + level * epsilon
     t = torch.full((batch,), level, device=device)
     r = torch.zeros(batch, device=device)
-    u = model(z, t, r, vision, view_id)
+    u = model(z, t, r, vision, view_id, yaw=yaw, pixels=pixels, detail=detail, query_rays=query_rays, key_rays=key_rays, photos=photos, view_proj=view_proj, face_grid=face_grid, face_weight=face_weight, face_vision=face_vision, edges=edges, edges_fine=edges_fine)
     return z - level * u
 
 
@@ -82,7 +89,7 @@ def main():
         tubelet=cfg.tubelet,
         vision_dim=cfg.vision_dim,
     ).to(device)
-    model.load_state_dict(ckpt["model"])
+    load_weights(model, ckpt["model"])
     refiner = None
     if ckpt.get("refiner"):
         refiner = Refiner().eval()

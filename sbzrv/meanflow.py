@@ -21,7 +21,7 @@ def sample_tr(batch: int, device: torch.device, data_proportion: float):
     return t, r
 
 
-def meanflow_loss(model, x, vision, view_id, data_proportion: float = 0.75):
+def meanflow_loss(model, x, vision, view_id, data_proportion: float = 0.75, **cond):
     batch = x.shape[0]
     t, r = sample_tr(batch, x.device, data_proportion)
     epsilon = torch.randn_like(x)
@@ -30,10 +30,11 @@ def meanflow_loss(model, x, vision, view_id, data_proportion: float = 0.75):
     z = (1.0 - t_b) * x + t_b * epsilon
     v = epsilon - x
     vision = vision.detach()
-    u = model(z, t, r, vision, view_id)
+    frozen = {key: value.detach() if torch.is_tensor(value) else value for key, value in cond.items()}
+    u = model(z, t, r, vision, view_id, **frozen)
 
     def velocity(z_, t_, r_):
-        return model(z_, t_, r_, vision, view_id)
+        return model(z_, t_, r_, vision, view_id, **frozen)
 
     with torch.no_grad():
         _, dudt = torch.func.jvp(
@@ -47,7 +48,7 @@ def meanflow_loss(model, x, vision, view_id, data_proportion: float = 0.75):
     return loss, per_sample.mean().detach()
 
 
-def endpoint_loss(model, x, vision, view_id):
+def endpoint_loss(model, x, vision, view_id, **cond):
     """Supervise the exact one-step map used at inference.
 
     On the linear path the average velocity is ε − x, so z_0 = ε − u(ε, 0, 1).
@@ -56,7 +57,8 @@ def endpoint_loss(model, x, vision, view_id):
     epsilon = torch.randn_like(x)
     t = torch.ones(batch, device=x.device)
     r = torch.zeros(batch, device=x.device)
-    u = model(epsilon, t, r, vision.detach(), view_id)
+    frozen = {key: value.detach() if torch.is_tensor(value) else value for key, value in cond.items()}
+    u = model(epsilon, t, r, vision.detach(), view_id, **frozen)
     pred = epsilon - u
     per_sample = (pred - x).flatten(1).pow(2).mean(1)
     return per_sample.mean(), per_sample.mean().detach(), pred

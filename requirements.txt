@@ -2,3 +2,4 @@ pillow
 numpy
 imageio
 imageio-ffmpeg
+opencv-python-headless
